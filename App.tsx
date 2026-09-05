@@ -10,6 +10,7 @@ import WaitTimeMenu from './components/WaitTimeMenu';
 import { initialUserProfile } from './data/userProfile';
 import type { ChatLike } from './services/agents';
 import { createAgent, INFO_PROMPT, LOCATION_PROMPT, MANAGER_PROMPT, OFFTOPIC_PROMPT } from './services/agents';
+import { describeLocation } from './services/location';
 import { generateReport, generateResources } from './services/reportService';
 import type { Message, Recipient, ReportData, Resource, UserProfile } from './types';
 import { MessageAuthor } from './types';
@@ -102,7 +103,10 @@ const App: React.FC = () => {
     if (userLocation) {
       setUserProfile(prev => ({
         ...prev,
-        location: `Lat: ${userLocation.lat}, Lng: ${userLocation.lng}`,
+        // A place name, not raw coordinates: services/reportService.ts matches
+        // this string to decide which curated BC resources to surface, and it
+        // goes straight into every agent's system prompt. See services/location.ts.
+        location: describeLocation(userLocation.lat, userLocation.lng),
       }));
     }
   }, [userLocation]);
