@@ -5,6 +5,15 @@ from the victim-support frontend to AWS Bedrock (Llama 3 8B Instruct,
 called in-region in `ca-central-1` for Canadian data residency), signing
 requests with an AWS access key/secret that never reaches the browser.
 
+> **Switching models.** Three things have to change together, or the switch
+> fails in ways that don't look related to it: `BEDROCK_MODEL_ID` and
+> `AWS_REGION` here, `MAX_CONTEXT_TOKENS` in `src/tokenBudget.js`, and the
+> model ARN in the IAM policy below. A model reached through a cross-region
+> inference profile rather than in-region needs `bedrock:InvokeModel` on
+> *both* the inference-profile ARN and the foundation-model ARN in every
+> region the profile routes to, and sends conversation content outside
+> `ca-central-1`.
+
 ## Why this exists
 
 AWS Bedrock authentication (SigV4-signed requests) can't safely be done
@@ -15,14 +24,41 @@ rate-limited endpoints instead.
 
 ## One-time AWS setup
 
-1. In the [Bedrock console](https://console.aws.amazon.com/bedrock/home),
-   in the **ca-central-1 (Canada)** region, enable model access for
-   **Llama 3 8B Instruct**. This is a one-time per-account/per-region
-   grant, separate from IAM permissions.
-2. Create an IAM user scoped to just `bedrock:InvokeModel` and
-   `bedrock:Converse` for that model (don't reuse a broad admin key —
-   this key lives in a Cloudflare Worker's secret store). Generate an
-   Access Key ID + Secret Access Key for it.
+1. **Model access needs no action.** AWS retired the old "Model access"
+   dashboard in late 2025 — serverless foundation models are now enabled by
+   default in your region, Llama 3 8B included. (Some model families still
+   gate the first call behind a one-time use-case form, shown inline in the
+   Bedrock playground when it applies.)
+
+2. **Create an IAM user** with an inline policy scoped to this one model.
+   Don't reuse a broad admin key, and don't reach for
+   `AmazonBedrockLimitedAccess` — despite the name it grants
+   `bedrock:InvokeModel` on `Resource: "*"`, i.e. every model in every
+   region. This key lives in a plaintext file locally and in Cloudflare's
+   secret store, so keep its blast radius small.
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "InvokeLlamaInCanada",
+         "Effect": "Allow",
+         "Action": "bedrock:InvokeModel",
+         "Resource": "arn:aws:bedrock:ca-central-1::foundation-model/meta.llama3-8b-instruct-v1:0"
+       }
+     ]
+   }
+   ```
+
+   (`bedrock:InvokeModel` is what authorizes Converse calls.
+   `bedrock:Converse` isn't a recognized IAM action, and
+   `bedrock:PutFoundationModelEntitlement` was retired with the model-access
+   dashboard — neither belongs in the policy.)
+
+3. Generate an Access Key ID + Secret Access Key for that user
+   (**Security credentials** → **Create access key** → "Application
+   running outside AWS"). The secret is shown once.
 
 ## One-time Cloudflare setup
 
