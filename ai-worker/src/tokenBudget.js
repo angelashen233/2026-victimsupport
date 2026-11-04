@@ -1,5 +1,22 @@
+// Llama 3 8B Instruct's context window. This has to track BEDROCK_MODEL_ID in
+// wrangler.toml -- leaving it too high for the configured model silently
+// disables the trimming and brings back the multi-turn 502s it exists to
+// prevent.
 const MAX_CONTEXT_TOKENS = 8192;
 const SAFETY_MARGIN_TOKENS = 200;
+
+// Ceiling and fallback for a client-supplied output budget. The manager agent
+// asks for a tiny budget (services/routing.ts's MANAGER_MAX_TOKENS) so it
+// cannot write prose in place of a classification tag, but this endpoint is
+// public and billed, so the value is clamped rather than trusted.
+export const DEFAULT_MAX_TOKENS = 1024;
+
+export function clampMaxTokens(requested) {
+  if (typeof requested !== 'number' || !Number.isFinite(requested)) return DEFAULT_MAX_TOKENS;
+  const floored = Math.floor(requested);
+  if (floored < 1) return DEFAULT_MAX_TOKENS;
+  return Math.min(floored, DEFAULT_MAX_TOKENS);
+}
 
 // Rough chars/4 estimate -- good enough for a budget guard, not exact tokenization.
 export function estimateTokens(text) {

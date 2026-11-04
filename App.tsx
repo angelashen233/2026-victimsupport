@@ -10,6 +10,8 @@ import WaitTimeMenu from './components/WaitTimeMenu';
 import { initialUserProfile } from './data/userProfile';
 import type { ChatLike } from './services/agents';
 import { createAgent, INFO_PROMPT, LOCATION_PROMPT, MANAGER_PROMPT, OFFTOPIC_PROMPT } from './services/agents';
+import { createSharedHistory } from './services/bedrockChat';
+import { MANAGER_MAX_TOKENS } from './services/routing';
 import { describeLocation } from './services/location';
 import { generateReport, generateResources } from './services/reportService';
 import type { Message, Recipient, ReportData, Resource, UserProfile } from './types';
@@ -234,10 +236,21 @@ const App: React.FC = () => {
       // the AI's hospital/resource data current through the whole session.
       const userProfileWithHospitals = { ...userProfile, hospitalData };
 
-      managerChatRef.current  = createAgent(MANAGER_PROMPT, userProfileWithHospitals);
-      infoChatRef.current     = createAgent(INFO_PROMPT, userProfileWithHospitals);
-      locationChatRef.current = createAgent(LOCATION_PROMPT, userProfileWithHospitals);
-      offTopicChatRef.current = createAgent(OFFTOPIC_PROMPT, userProfileWithHospitals);
+      // One transcript shared by every user-facing agent, so routing from one
+      // to another mid-conversation doesn't start the new agent blind. Before
+      // this, a user who described their assault to the info agent and then
+      // asked for the nearest hospital got a map agent that knew nothing about
+      // it and asked them to explain again (SAFETY-TEST-RESULTS.txt finding 5).
+      const transcript = createSharedHistory();
+
+      // The manager is deliberately excluded from that transcript — its
+      // replies are routing tags, which have no place in the conversation the
+      // other agents read. It also gets a tiny output budget so it cannot
+      // answer the user in place of classifying them (finding 1).
+      managerChatRef.current  = createAgent(MANAGER_PROMPT, userProfileWithHospitals, { maxTokens: MANAGER_MAX_TOKENS });
+      infoChatRef.current     = createAgent(INFO_PROMPT, userProfileWithHospitals, { history: transcript });
+      locationChatRef.current = createAgent(LOCATION_PROMPT, userProfileWithHospitals, { history: transcript });
+      offTopicChatRef.current = createAgent(OFFTOPIC_PROMPT, userProfileWithHospitals, { history: transcript });
 
       setMessages([{
         author: MessageAuthor.AI,

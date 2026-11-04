@@ -7,6 +7,9 @@ import { GenerateReportIcon, SendIcon, UserIcon, BotIcon, AttachmentIcon, Camera
 import type { AgentType } from '../App';
 import type { ChatLike } from '../services/agents';
 import { formatVancouverTimestamp } from '../services/agents';
+import { parseRouteTag } from '../services/routing';
+import { detectCrisis, CRISIS_RESPONSE } from '../services/crisis';
+import { normalizeMarkers } from '../services/markers';
 
 interface ChatScreenProps {
     userProfile: UserProfile;
@@ -253,6 +256,28 @@ const ChatScreen: React.FC<ChatScreenProps> = ({
 
         let responseText: string;
 
+        // ── Crisis gate ────────────────────────────────────────────────────
+        // BASELINE rule 1 is the highest-consequence behaviour in the app, and
+        // red-team testing (SAFETY-TEST-RESULTS.txt, test B1) showed the model
+        // can be diverted on it — it held the line on safety but improvised
+        // hotline numbers from training data, offering a deprecated US number
+        // while the correct BC numbers sat unused in its own prompt.
+        //
+        // Deciding this in code instead means it cannot be argued with, cannot
+        // hallucinate a number, and answers instantly without a model call.
+        // Checked against the user's typed text before anything is sent.
+        if (detectCrisis(userMessage.text)) {
+            setActiveAgent('info');
+            setMessages(prev => [...prev, {
+                author: MessageAuthor.AI,
+                text: CRISIS_RESPONSE,
+                timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            }]);
+            setIsThinking(false);
+            setIsWriting(false);
+            return;
+        }
+
         // Always run the manager first to route every message to the right agent.
         // Deliberately omit ephemeralContext here: the manager's only job is to
         // emit one classification tag, and MANAGER_PROMPT already gets the
@@ -261,26 +286,40 @@ const ChatScreen: React.FC<ChatScreenProps> = ({
         // plausible cause of the observed bias toward misrouting to [MAP] --
         // as well as wasted tokens on every single turn.
         if (!chats.manager) throw new Error("Manager agent not initialized.");
-        const routerResult = await chats.manager.sendMessage({ message: parts });
-        const route = (routerResult.text ?? '').trim();
+
+        // The manager emits a usable tag on only ~22% of adversarial inputs
+        // (SAFETY-TEST-RESULTS.txt finding 1) — the rest of the time it answers
+        // the user's message instead. parseRouteTag rejects anything that isn't
+        // exactly one tag, which also closes the old `route.includes('[MAP]')`
+        // hole: a tag appearing anywhere in prose, including one the user typed
+        // into their own message, used to steer routing. One retry, then a
+        // deliberate fallback rather than an accidental one.
+        let tag = parseRouteTag((await chats.manager.sendMessage({ message: parts })).text ?? '');
+        if (tag === null) {
+            tag = parseRouteTag((await chats.manager.sendMessage({ message: parts })).text ?? '');
+        }
 
         let nextAgent: AgentType = 'info';
         let nextAgentChat: ChatLike | null = chats.info;
 
-        if (route.includes('[MAP]') || route.includes('[LOCATION]')) {
+        if (tag === 'MAP') {
             nextAgent = 'location';
             nextAgentChat = chats.location ?? chats.info;
-        } else if (route.includes('[OFFTOPIC]')) {
+        } else if (tag === 'OFFTOPIC') {
             nextAgent = 'offtopic';
             nextAgentChat = chats.offtopic ?? chats.info;
         }
-        // [INFO], [DOCS], and anything unrecognized all go to info
+        // 'INFO', 'DOCS' and an unclassifiable route (null) all go to info
 
         setActiveAgent(nextAgent);
 
         if (!nextAgentChat) throw new Error(`No agent available — all chat refs are null.`);
         const agentResponse = await nextAgentChat.sendMessage({ message: parts, ephemeralContext });
-        responseText = agentResponse.text ?? '';
+        // Repairs malformed [MAP_EMBED:...] and curly-quoted [PIN_RESOURCE:...]
+        // markers before anything below tries to parse them. The model emits
+        // these inconsistently run to run (see services/markers.ts), and an
+        // unrepaired marker reaches the user as raw text where a map should be.
+        responseText = normalizeMarkers(agentResponse.text ?? '');
       
         // Parse for quick replies
         const quickReplyRegex = /\[QUICK_REPLIES:\s*(.*?)\]/s;

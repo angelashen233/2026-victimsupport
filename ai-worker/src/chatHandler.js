@@ -1,5 +1,5 @@
 import { converse } from './bedrock.js';
-import { trimHistoryToBudget } from './tokenBudget.js';
+import { trimHistoryToBudget, clampMaxTokens } from './tokenBudget.js';
 
 function partToConverseContent(part) {
   if (!part || typeof part !== 'object') return null; // malformed entry -- filtered out below
@@ -27,10 +27,15 @@ export async function handleChat(request, env) {
     return new Response(JSON.stringify({ error: 'Invalid request body' }), { status: 400 });
   }
 
-  const { systemInstruction, history, message } = body;
+  const { systemInstruction, history, message, maxTokens } = body;
   if (typeof systemInstruction !== 'string' || !Array.isArray(message)) {
     return new Response(JSON.stringify({ error: 'Invalid request body' }), { status: 400 });
   }
+
+  // Clamped, never trusted -- see clampMaxTokens. The manager agent sends a
+  // very small budget so it cannot answer the user in place of emitting a
+  // routing tag; everything else falls back to the default.
+  const outputTokens = clampMaxTokens(maxTokens);
 
   if (
     Array.isArray(history) &&
@@ -47,7 +52,7 @@ export async function handleChat(request, env) {
   // services/bedrockChat.ts's MAX_HISTORY_ENTRIES reduce how often this
   // triggers, but this public, billed endpoint can't rely on the client
   // behaving).
-  const trimmedHistory = trimHistoryToBudget(systemInstruction, mappedHistory, currentMessage, 1024);
+  const trimmedHistory = trimHistoryToBudget(systemInstruction, mappedHistory, currentMessage, outputTokens);
   const messages = [...trimmedHistory, currentMessage];
 
   try {
@@ -55,7 +60,7 @@ export async function handleChat(request, env) {
       system: [{ text: systemInstruction }],
       messages,
       temperature: 0.3,
-      maxTokens: 1024,
+      maxTokens: outputTokens,
     });
     return new Response(JSON.stringify({ text }), {
       status: 200,
