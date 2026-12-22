@@ -16,6 +16,7 @@ dist-ssr
 .dev.vars
 .dev.vars.*
 .aws-sam
+.history
 .claude
 .worktrees
 .superpowers
