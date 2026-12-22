@@ -1,0 +1,11 @@
+{
+  "name": "ai-lambda",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "AWS Lambda proxy from the victim-support frontend to Bedrock",
+  "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "3.712.0",
+    "@aws-sdk/client-dynamodb": "3.712.0"
+  }
+}

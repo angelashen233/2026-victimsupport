@@ -1,0 +1,118 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Bedrock proxy for the victim-support frontend. Replaces the Cloudflare
+  Worker in ai-worker/ with a Lambda running inside the same AWS account as
+  Bedrock, so it authenticates with an execution role instead of a long-lived
+  access key.
+
+Parameters:
+  AllowedOrigins:
+    Type: String
+    Default: http://localhost:5174,https://angelashen233.github.io
+    Description: >
+      Comma-separated origins permitted to call this function. Anything else
+      gets a 403. Origins only - scheme and host, never a path.
+
+  BedrockModelId:
+    Type: String
+    Default: ca.amazon.nova-lite-v1:0
+    Description: >
+      Bedrock inference profile id. ca.* is the Canada geo profile, which
+      routes only to ca-central-1 and ca-west-1, so conversation content stays
+      in Canada. Changing this to a model with a different context window ALSO
+      requires changing MAX_CONTEXT_TOKENS in src/tokenBudget.mjs, or the
+      history trimming silently stops working.
+
+  BedrockRegion:
+    Type: String
+    Default: ca-central-1
+    Description: >
+      Region the Bedrock call is made in. This is deliberately NOT the
+      function's own region: an organization SCP on this account denies
+      Lambda, DynamoDB and CloudFormation outside us-east-2, while leaving
+      Bedrock reachable in ca-central-1. So the function runs in us-east-2 and
+      calls Bedrock in Canada.
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    # Bedrock calls are I/O-bound, so this is mostly about cold-start CPU
+    # rather than throughput. Lambda bills GB-seconds of WALL CLOCK, including
+    # time spent waiting on Bedrock, so raising this raises cost per request
+    # roughly linearly.
+    MemorySize: 512
+    # Report generation makes two sequential Bedrock calls at 2048 output
+    # tokens when the first reply is not valid JSON, so the ceiling has to
+    # cover both.
+    Timeout: 60
+
+Resources:
+  RateLimitTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+      # Rows are one counter per IP per minute. DynamoDB deletes them once
+      # expiresAt passes; deletion is best-effort and can lag by hours, which
+      # is harmless because the window number is part of the key.
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  AiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: src/index.handler
+      Environment:
+        Variables:
+          ALLOWED_ORIGINS: !Ref AllowedOrigins
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          BEDROCK_REGION: !Ref BedrockRegion
+          RATE_LIMIT_TABLE: !Ref RateLimitTable
+          # NOTE: AWS_REGION is NOT set here. Lambda reserves it and rejects
+          # any attempt to override it. The SDK picks up the function's own
+          # region, which is what we want with Bedrock in the same region.
+      FunctionUrlConfig:
+        AuthType: NONE
+        # Cors is deliberately NOT configured here. The function handles CORS
+        # in code so it can reject a disallowed origin with a 403; setting it
+        # in both places emits duplicate Access-Control-Allow-Origin headers,
+        # which browsers reject.
+      Policies:
+        - Statement:
+            - Sid: InvokeTheCanadaProfileAndItsModels
+              Effect: Allow
+              Action: bedrock:InvokeModel
+              # An inference profile needs BOTH the profile ARN and the
+              # foundation-model ARN in EVERY region the profile routes to,
+              # or the call fails with AccessDeniedException. ca.amazon
+              # .nova-lite-v1:0 routes to ca-central-1 and ca-west-1.
+              #
+              # The profile ARN carries the account id; foundation-model ARNs
+              # carry none - the empty field is correct, not a mistake.
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:bedrock:${BedrockRegion}:${AWS::AccountId}:inference-profile/${BedrockModelId}'
+                - !Sub 'arn:${AWS::Partition}:bedrock:ca-central-1::foundation-model/amazon.nova-lite-v1:0'
+                - !Sub 'arn:${AWS::Partition}:bedrock:ca-west-1::foundation-model/amazon.nova-lite-v1:0'
+        - Statement:
+            - Sid: RateLimitCounter
+              Effect: Allow
+              # UpdateItem only. The function never reads, scans or deletes.
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt RateLimitTable.Arn
+
+Outputs:
+  FunctionUrl:
+    Description: Set this as the VITE_AI_WORKER_URL repository variable (no trailing slash)
+    Value: !GetAtt AiFunctionUrl.FunctionUrl
+  RateLimitTableName:
+    Description: DynamoDB table holding the per-IP rate-limit counters
+    Value: !Ref RateLimitTable
