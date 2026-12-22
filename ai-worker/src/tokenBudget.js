@@ -1,8 +1,14 @@
-// Llama 3 8B Instruct's context window. This has to track BEDROCK_MODEL_ID in
+// Amazon Nova Lite's context window. This has to track BEDROCK_MODEL_ID in
 // wrangler.toml -- leaving it too high for the configured model silently
 // disables the trimming and brings back the multi-turn 502s it exists to
 // prevent.
-const MAX_CONTEXT_TOKENS = 8192;
+//
+// Was 8192 for Llama 3 8B Instruct, which AWS marked Legacy and then revoked
+// access to after 30 days of non-use. At 300K the trimming below will
+// effectively never fire given the client-side caps, which is correct rather
+// than redundant: it stays as the backstop for a public endpoint that cannot
+// trust its callers.
+export const MAX_CONTEXT_TOKENS = 300000;
 const SAFETY_MARGIN_TOKENS = 200;
 
 // Ceiling and fallback for a client-supplied output budget. The manager agent

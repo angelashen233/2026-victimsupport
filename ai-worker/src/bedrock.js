@@ -4,6 +4,12 @@ export async function converse(env, { system, messages, temperature = 0.3, maxTo
   const client = new AwsClient({
     accessKeyId: env.AWS_ACCESS_KEY_ID,
     secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+    // Optional. Set it and the Worker can run on TEMPORARY credentials --
+    // e.g. `aws login` / `aws configure export-credentials` output in
+    // .dev.vars for local development -- instead of a long-lived access key.
+    // Ignored when absent, so a deployed Worker using a static key is
+    // unaffected.
+    sessionToken: env.AWS_SESSION_TOKEN,
     region: env.AWS_REGION,
     service: 'bedrock',
   });

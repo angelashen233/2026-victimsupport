@@ -1,5 +1,5 @@
 import { converse } from './bedrock.js';
-import { estimateTokens } from './tokenBudget.js';
+import { estimateTokens, MAX_CONTEXT_TOKENS } from './tokenBudget.js';
 
 const JSON_SYSTEM_PROMPT =
   'You are a precise JSON-generation assistant. Always respond with a single valid JSON object only -- no prose, no markdown code fences, no explanation.';
@@ -9,7 +9,12 @@ const SAFETY_MARGIN_TOKENS = 200;
 // Simple guard, not a truncation -- if the estimated prompt+schema exceeds
 // this, reject early with a clear reason rather than attempting a call that
 // will fail with a confusing 502 partway through someone's disclosure.
-const MAX_PROMPT_TOKENS = 8192 - STRUCTURED_MAX_TOKENS - SAFETY_MARGIN_TOKENS - estimateTokens(JSON_SYSTEM_PROMPT);
+// Derived from the configured model's real context window rather than a
+// hardcoded 8192, which silently stayed behind when the model changed. On
+// Nova Lite's 300K window this guard effectively stops rejecting reports from
+// long conversations -- that rejection was a limit of Llama 3 8B, not a
+// product decision.
+const MAX_PROMPT_TOKENS = MAX_CONTEXT_TOKENS - STRUCTURED_MAX_TOKENS - SAFETY_MARGIN_TOKENS - estimateTokens(JSON_SYSTEM_PROMPT);
 
 function extractJson(text) {
   const match = text.match(/\{[\s\S]*\}/);
