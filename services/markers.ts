@@ -95,6 +95,38 @@ const DEFAULT_COLLAPSIBLE_TITLE = "More resources — tap to expand:";
 const LOOKS_LIKE_CONTENT = /^\s*(?:[•\-*]|\*\*|\d+[.)]\s)|\d{3}[-.\s]?\d{4}/;
 
 /**
+ * The model writes the opening tag three ways. ChatScreen's parser accepts
+ * only the bare one, and an unmatched tag renders to the user as raw text:
+ *
+ *   [COLLAPSIBLE_START]           <- what the parser wants
+ *   [COLLAPSIBLE_START:Title]     <- seen live from MAP_PROMPT's "dropdown
+ *   [COLLAPSIBLE_START: Title]       titled X" phrasing
+ *
+ * Fold the title out of the tag and onto the line the renderer reads it from.
+ */
+function repairCollapsibleTag(text: string): string {
+  return text.replace(
+    /\[COLLAPSIBLE_START\s*:\s*([^\]\n]*)\]/g,
+    (_whole, title: string) => `[COLLAPSIBLE_START]\n${title.trim()}`
+  );
+}
+
+/**
+ * A START with no END, or an END with no START, never matches the parser's
+ * paired regex, so the marker itself reaches the user as text. Drop it and
+ * keep the content.
+ */
+function dropOrphanCollapsibles(text: string): string {
+  const starts = (text.match(/\[COLLAPSIBLE_START\]/g) ?? []).length;
+  const ends = (text.match(/\[COLLAPSIBLE_END\]/g) ?? []).length;
+  if (starts === ends) return text;
+  return text
+    .replace(/\[COLLAPSIBLE_START\]\n?/g, "")
+    .replace(/\n?\[COLLAPSIBLE_END\]/g, "")
+    .trim();
+}
+
+/**
  * ChatScreen renders the first line inside [COLLAPSIBLE_START] as the
  * <summary>. INFO_PROMPT asks for a title there, but the model sometimes
  * starts straight into the list, and that first resource is then swallowed
@@ -122,5 +154,9 @@ function normalizeBold(text: string): string {
 
 export function normalizeMarkers(text: string): string {
   if (!text) return text;
-  return normalizeBold(repairCollapsibleTitle(repairPinResource(repairMapEmbed(text))));
+  // Order matters: fix the tag shape first, so repairCollapsibleTitle and the
+  // orphan check both see blocks in the form they expect.
+  return normalizeBold(
+    dropOrphanCollapsibles(repairCollapsibleTitle(repairCollapsibleTag(repairPinResource(repairMapEmbed(text)))))
+  );
 }

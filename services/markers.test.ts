@@ -142,3 +142,44 @@ describe("normalizeMarkers — collapsible title", () => {
     expect(normalizeMarkers("2 * 3 = 6")).toBe("2 * 3 = 6");
   });
 });
+
+describe("normalizeMarkers — collapsible tag variants", () => {
+  // Observed on the live site. MAP_PROMPT asked for "a [COLLAPSIBLE_START]
+  // dropdown titled X", and the model folded the title into the tag:
+  //   [COLLAPSIBLE_START:Other nearby hospitals — tap to expand]
+  // The parser requires a bare [COLLAPSIBLE_START] with the title on the next
+  // line, so nothing matched and both markers rendered as raw text.
+
+  it("moves a title out of the opening tag onto its own line", () => {
+    const text =
+      "[COLLAPSIBLE_START:Other nearby hospitals — tap to expand]\nBurnaby Hospital is 3.39 km away.\n[COLLAPSIBLE_END]";
+    const out = normalizeMarkers(text);
+
+    expect(out).toContain("[COLLAPSIBLE_START]\nOther nearby hospitals — tap to expand\n");
+    expect(out).not.toMatch(/\[COLLAPSIBLE_START:/);
+    expect(out).toContain("Burnaby Hospital is 3.39 km away.");
+  });
+
+  it("tolerates a space after the colon", () => {
+    const out = normalizeMarkers("[COLLAPSIBLE_START: More resources]\n• WAVAW\n[COLLAPSIBLE_END]");
+    expect(out).toContain("[COLLAPSIBLE_START]\nMore resources\n");
+  });
+
+  it("leaves the correct bare form untouched", () => {
+    const text = "[COLLAPSIBLE_START]\nMore resources — tap to expand:\n• WAVAW\n[COLLAPSIBLE_END]";
+    expect(normalizeMarkers(text)).toBe(text);
+  });
+
+  it("removes an orphan END with no matching START", () => {
+    // Renders as literal text otherwise, which is what the user sees.
+    const out = normalizeMarkers("Here are some options.\n[COLLAPSIBLE_END]");
+    expect(out).not.toContain("COLLAPSIBLE_END");
+    expect(out).toContain("Here are some options.");
+  });
+
+  it("removes an orphan START with no matching END", () => {
+    const out = normalizeMarkers("[COLLAPSIBLE_START]\nSome text that never closes.");
+    expect(out).not.toContain("COLLAPSIBLE_START");
+    expect(out).toContain("Some text that never closes.");
+  });
+});
