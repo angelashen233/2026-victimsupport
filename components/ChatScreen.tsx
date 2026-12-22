@@ -131,7 +131,10 @@ const formatMessageText = (text: string): React.ReactNode => {
 
             return (
                 <details key={index} className="chat-collapsible my-2 p-3 border rounded-lg">
-                    <summary className="cursor-pointer font-semibold text-sky-400">{title}</summary>
+                    {/* Formatted, not raw: the title is model-generated and can
+                        contain markdown, which previously showed as literal
+                        asterisks in the summary while the body rendered fine. */}
+                    <summary className="cursor-pointer font-semibold text-sky-400">{formatRegularText(title)}</summary>
                     <div className="mt-2 pt-2 border-t whitespace-pre-wrap chat-collapsible-body">
                         {formatRegularText(body)}
                     </div>

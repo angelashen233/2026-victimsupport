@@ -102,3 +102,43 @@ describe("normalizeMarkers — PIN_RESOURCE", () => {
     expect(normalizeMarkers(prose)).toBe(prose);
   });
 });
+
+describe("normalizeMarkers — collapsible title", () => {
+  // INFO_PROMPT says "The first line inside the block is the title", and
+  // ChatScreen renders that first line as the <summary>. When the model skips
+  // it and starts with a resource, that resource is swallowed as the title --
+  // observed live, where VictimLink BC became the clickable summary and
+  // vanished from the list.
+
+  it("inserts a title when the block starts with a bullet", () => {
+    const text = "[COLLAPSIBLE_START]\n• WAVAW — 604-255-6344\n• BC Crisis Centre\n[COLLAPSIBLE_END]";
+    const out = normalizeMarkers(text);
+    const firstLine = out.split("\n")[1];
+
+    expect(firstLine).not.toMatch(/^\s*•/);
+    expect(out).toContain("• WAVAW — 604-255-6344"); // still present in the body
+  });
+
+  it("inserts a title when the block starts with a bolded resource name", () => {
+    const text = "[COLLAPSIBLE_START]\n**VictimLink BC** — 1-800-563-0808\n• WAVAW\n[COLLAPSIBLE_END]";
+    const out = normalizeMarkers(text);
+
+    expect(out.split("\n")[1]).not.toContain("VictimLink");
+    expect(out).toContain("VictimLink BC");
+  });
+
+  it("leaves a real title alone", () => {
+    const text = "[COLLAPSIBLE_START]\nMore resources — tap to expand:\n• WAVAW\n[COLLAPSIBLE_END]";
+    expect(normalizeMarkers(text)).toBe(text);
+  });
+
+  it("normalizes ** bold ** to the single-asterisk form the renderer supports", () => {
+    // formatRegularText matches /\*.*?\*/, so "**x**" renders as literal
+    // asterisks rather than bold text.
+    expect(normalizeMarkers("**VictimLink BC** is open")).toBe("*VictimLink BC* is open");
+  });
+
+  it("does not mangle a lone asterisk or an empty pair", () => {
+    expect(normalizeMarkers("2 * 3 = 6")).toBe("2 * 3 = 6");
+  });
+});

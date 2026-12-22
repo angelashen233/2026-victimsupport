@@ -88,7 +88,39 @@ function repairPinResource(text: string): string {
   });
 }
 
+const DEFAULT_COLLAPSIBLE_TITLE = "More resources — tap to expand:";
+
+// A first line that is really a resource, not a heading: a bullet, a bolded
+// name, or anything carrying a phone number.
+const LOOKS_LIKE_CONTENT = /^\s*(?:[•\-*]|\*\*|\d+[.)]\s)|\d{3}[-.\s]?\d{4}/;
+
+/**
+ * ChatScreen renders the first line inside [COLLAPSIBLE_START] as the
+ * <summary>. INFO_PROMPT asks for a title there, but the model sometimes
+ * starts straight into the list, and that first resource is then swallowed
+ * into the summary and disappears from the list -- observed live with
+ * VictimLink BC. Insert a title so the content stays content.
+ */
+function repairCollapsibleTitle(text: string): string {
+  return text.replace(/\[COLLAPSIBLE_START\]\n?([\s\S]*?)\[COLLAPSIBLE_END\]/g, (whole, inner: string) => {
+    const lines = inner.replace(/\n+$/, "").split("\n");
+    const first = lines[0] ?? "";
+    if (!first.trim() || !LOOKS_LIKE_CONTENT.test(first)) return whole;
+    return `[COLLAPSIBLE_START]\n${DEFAULT_COLLAPSIBLE_TITLE}\n${lines.join("\n")}\n[COLLAPSIBLE_END]`;
+  });
+}
+
+/**
+ * formatRegularText recognises bold as text wrapped in SINGLE asterisks, so
+ * a standard double-asterisk bold renders as literal asterisks instead.
+ * Collapse the double form to the single one the renderer understands,
+ * leaving lone asterisks (e.g. "2 * 3") untouched.
+ */
+function normalizeBold(text: string): string {
+  return text.replace(/\*\*([^*\n]+)\*\*/g, "*$1*");
+}
+
 export function normalizeMarkers(text: string): string {
   if (!text) return text;
-  return repairPinResource(repairMapEmbed(text));
+  return normalizeBold(repairCollapsibleTitle(repairPinResource(repairMapEmbed(text))));
 }
