@@ -2,16 +2,17 @@
 
 A Lambda function that proxies chat and structured-generation requests from
 the victim-support frontend to AWS Bedrock (Llama 3 8B Instruct,
-`ca-central-1`). Same two endpoints as `ai-worker/`, same behaviour.
+`ca-central-1`).
 
-## Why this exists, when ai-worker already works
+## Why it runs here rather than on Cloudflare
 
-One reason: **there is no access key.**
+This replaced a Cloudflare Worker, now removed. One reason decided it:
+**there is no access key.**
 
-The Cloudflare Worker runs outside AWS, so the only way it can call Bedrock is
-with a long-lived access key id and secret. That key has to be stored
-somewhere, shipped somewhere, and rotated by hand when it leaks — which is
-exactly the situation that prompted this.
+A Worker runs outside AWS, so the only way it can call Bedrock is with a
+long-lived access key id and secret. That key has to be stored somewhere,
+shipped somewhere, and rotated by hand when it leaks — which is exactly the
+situation that prompted the move.
 
 A Lambda in the same account as Bedrock uses its **execution role**. The SDK
 picks up temporary, auto-rotating credentials from the environment. Nothing to
@@ -194,9 +195,12 @@ in-region needs `bedrock:InvokeModel` on **both** the inference-profile ARN
 and the foundation-model ARN in every region the profile routes to — and it
 sends conversation content outside Canada.
 
-## Differences from ai-worker
+## What changed from the Cloudflare Worker it replaced
 
-| | ai-worker (Cloudflare) | ai-lambda (AWS) |
+Kept for anyone reading the git history, where that implementation still
+lives.
+
+| | Worker (Cloudflare) | this (AWS) |
 | --- | --- | --- |
 | Bedrock auth | static access key + aws4fetch | execution role, no key |
 | Rate limit store | Workers KV | DynamoDB |
@@ -204,8 +208,10 @@ sends conversation content outside Canada.
 | Billing | CPU time | wall clock, including Bedrock wait |
 | CORS | in code | in code (**not** the Function URL `Cors` block — both would emit duplicate headers) |
 
-`src/tokenBudget.mjs` is a copy of the Worker's. While both deployables exist,
-changes must be made in both.
+The rate limiter was rewritten rather than ported: the KV version read the
+counter and wrote it back, which let concurrent requests overshoot the limit.
+That mattered more here, where every request past the limit spends real money
+on Bedrock tokens.
 
 ## Tests
 

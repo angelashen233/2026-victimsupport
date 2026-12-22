@@ -36,12 +36,14 @@ Lambda, DynamoDB and CloudFormation outside `us-east-2`, while leaving Bedrock
 reachable in `ca-central-1`. So the function runs in Ohio and the model call
 goes to Canada. Inference is Canadian; request handling is not.
 
-There is also `ai-worker/`, a Cloudflare Worker that does the same job. It has
-never been deployed and is kept as a reference. Prefer `ai-lambda/`: a Worker
-runs outside AWS, so it can only authenticate with a stored key.
+An earlier Cloudflare Worker did the same job and has been removed; it is in
+the git history if ever needed. A Worker runs outside AWS, so it could only
+authenticate with a stored key, which is the problem the Lambda removes.
 
-`worker/` is unrelated — a small proxy that caches hospital wait times from
-`edwaittimes.ca`.
+`worker/` is unrelated — a Cloudflare Worker that caches hospital wait times
+from `edwaittimes.ca`. Note the app does **not** currently use it: without
+`VITE_WAIT_TIMES_API_URL` set, which CI does not set, the browser calls
+`edwaittimes.ca` directly and the cache is bypassed.
 
 ## Run locally
 
@@ -57,8 +59,9 @@ Set `VITE_AI_WORKER_URL` in `.env.local` to the deployed Lambda's Function URL
 to run the whole app locally against the real backend; you do not need to run
 a backend yourself.
 
-To run the backend locally instead, see
-[ai-worker/README.md](ai-worker/README.md).
+To exercise the backend locally, see
+[ai-lambda/README.md](ai-lambda/README.md) — `sam local invoke` runs the
+function on your machine.
 
 ## Updating the AWS backend
 
@@ -109,7 +112,7 @@ fails.
 npm test                                   # unit tests, offline
 
 # adversarial guardrail suite, needs a backend running or reachable
-node ai-worker/test/redteam/redteam.mjs ai-worker/test/redteam/batch1.json
+node test/redteam/redteam.mjs test/redteam/batch1.json
 
 # live end-to-end suite against a deployed backend
 LIVE=1 AI_URL=<function url> npx vitest run services/pipeline.live.test.ts

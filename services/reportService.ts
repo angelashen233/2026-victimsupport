@@ -46,7 +46,7 @@ const RESOURCE_SCHEMA = `{
 // to support) would exceed /api/structured's ~6,100-token input headroom
 // and fail. Cap to the most recent messages before joining -- 30 is
 // generous enough to still produce a good report while keeping the prompt
-// bounded; a server-side guard in ai-worker/src/structuredHandler.js
+// bounded; a server-side guard in ai-lambda/src/structuredHandler.mjs
 // backstops this against any client that skips this cap.
 const MAX_REPORT_HISTORY_MESSAGES = 30;
 

@@ -1,10 +1,9 @@
 import { converse } from './bedrock.mjs';
 import { trimHistoryToBudget, clampMaxTokens } from './tokenBudget.mjs';
 
-// Ported from ai-worker/src/chatHandler.js. Behaviour is unchanged; the only
-// difference is the interface -- it takes an already-parsed body and returns
-// a plain { status, body } object instead of a Request/Response pair, since
-// Lambda has no fetch-style Request.
+// Originally ported from the Cloudflare Worker (since removed). It takes an
+// already-parsed body and returns a plain { status, body } object rather than
+// a Request/Response pair, since Lambda has no fetch-style Request.
 
 function partToConverseContent(part) {
   if (!part || typeof part !== 'object') return null; // malformed entry -- filtered out below

@@ -56,7 +56,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 let callCount = 0;
 
 async function post(path: string, body: unknown): Promise<any> {
-  await sleep(2000); // ai-worker/src/rateLimit.js: 40 requests / 60s
+  await sleep(2000); // ai-lambda/src/rateLimit.mjs: 40 requests / 60s
   callCount++;
   const res = await fetch(`${URL_BASE}${path}`, {
     method: "POST",
