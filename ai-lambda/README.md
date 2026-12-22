@@ -39,22 +39,80 @@ alarm before you hand the URL out** (see below).
 
 ## Prerequisites
 
-1. **AWS SAM CLI** — not installed on this machine as of writing:
+1. **AWS SAM CLI.** Already installed on the machine this was deployed from;
+   for a new machine:
+
    ```bash
    winget install Amazon.SAM-CLI        # Windows
    brew install aws-sam-cli             # macOS
    ```
-2. **Credentials with deploy permissions.** The Bedrock-only IAM user used for
-   local development CANNOT deploy this. Creating a stack needs CloudFormation,
-   Lambda, IAM, DynamoDB and S3 permissions. Ask the account owner for a
-   deploy role, or have them run the deploy.
 
-## Deploy
+   On Windows the installer ships `sam.cmd`, which Git Bash will not resolve
+   as a bare `sam` — use a fresh terminal (the installer puts it on PATH), or
+   call `"/c/Program Files/Amazon/AWSSAMCLI/bin/sam.cmd"` directly.
+
+2. **Credentials with deploy permissions.** `aws login --profile <name>`
+   gives temporary credentials that are good for 12 hours and renew for 90
+   days without returning to the browser — nothing long-lived to store. The
+   old Bedrock-only IAM user CANNOT deploy this: creating the stack needs
+   CloudFormation, Lambda, IAM, DynamoDB and S3.
+
+## Updating the deployed function
+
+**Pushing to GitHub does NOT update the Lambda.** The only workflow in this
+repo, `.github/workflows/deploy.yml`, builds the frontend to GitHub Pages and
+never touches AWS. The running function is whatever `sam deploy` last
+uploaded from somebody's machine, so source and production can silently
+diverge — worth remembering before assuming a merged fix is live.
+
+```bash
+cd ai-lambda
+npm run deploy -- --profile <your-profile>
+```
+
+That builds and deploys, then prints the change set and waits for
+confirmation. A code-only change shows as:
+
+```text
+* Modify   AiFunction   AWS::Lambda::Function   Replacement: False
+```
+
+In-place, so the Function URL does not change. `Replacement: True` on the
+URL or the table means something is being recreated — stop and look.
+
+| | |
+| --- | --- |
+| `npm run deploy:dry` | build and show the change set without applying it |
+| `npm run build` | build only |
+| `npm run logs` | tail CloudWatch logs |
+
+Stack name, region and capabilities live in `samconfig.toml`, which is
+committed. That matters: forgetting `--region us-east-2` would target
+`ca-central-1`, where an organization SCP denies Lambda, DynamoDB and
+CloudFormation.
+
+If credentials have expired — every AWS call failing with an expired-token
+error — run `aws login --profile <your-profile>` first.
+
+If a build fails with `Access is denied` on a path inside `.aws-sam`, that is
+OneDrive holding a file open. `rm -rf .aws-sam` and retry. Build caching is
+deliberately off in `samconfig.toml` for this reason.
+
+### Automating it later
+
+There is no CI deploy, which also means one person is the deploy mechanism.
+If this outlives the hackathon, add a workflow on pushes to `main` touching
+`ai-lambda/**`, authenticating with **GitHub OIDC** — an IAM role that trusts
+GitHub's identity provider, so no AWS key is stored in the repo. Putting an
+access key in GitHub secrets would reintroduce exactly the problem this
+Lambda exists to remove.
+
+## First-time deploy
 
 ```bash
 cd ai-lambda
 sam build
-sam deploy --guided        # first time only; writes samconfig.toml
+sam deploy --guided        # writes samconfig.toml; already committed here
 ```
 
 The guided prompts that matter:
@@ -78,9 +136,12 @@ needs.
 
 Local dev — in the project root (not here), `.env.local`:
 
+```ini
+VITE_AI_WORKER_URL=https://<id>.lambda-url.us-east-2.on.aws
 ```
-VITE_AI_WORKER_URL=https://<id>.lambda-url.ca-central-1.on.aws
-```
+
+The function lives in **us-east-2**, not `ca-central-1` — see the SCP note
+above. Only the Bedrock call goes to Canada.
 
 No trailing slash; the function matches `/api/chat` exactly.
 

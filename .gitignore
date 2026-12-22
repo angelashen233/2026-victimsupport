@@ -16,7 +16,6 @@ dist-ssr
 .dev.vars
 .dev.vars.*
 .aws-sam
-samconfig.toml
 .claude
 .worktrees
 .superpowers

@@ -1,0 +1,18 @@
+# Committed on purpose: it holds no secrets, only the stack coordinates, and
+# it means nobody has to remember --region us-east-2. Forgetting that flag
+# deploys into ca-central-1, where an organization SCP denies Lambda,
+# DynamoDB and CloudFormation.
+#
+# Your AWS profile is NOT set here, since it differs per person. Pass it:
+#   sam deploy --profile <your-profile>
+version = 0.1
+
+
+[default.deploy.parameters]
+stack_name = "ai-lambda"
+region = "us-east-2"
+capabilities = "CAPABILITY_IAM"
+resolve_s3 = true
+# Prints the change set and waits for a yes. Leave this on: this stack serves
+# a live support tool, and a surprise replacement is worth one keypress.
+confirm_changeset = true
