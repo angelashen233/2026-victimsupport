@@ -1,4 +1,3 @@
-import { GoogleGenAI } from '@google/genai';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ChatScreen from './components/ChatScreen';
 import DisclaimerScreen from './components/DisclaimerScreen';
@@ -10,9 +9,11 @@ import TutorialOverlay from './components/TutorialOverlay';
 import WaitTimeMenu from './components/WaitTimeMenu';
 import { initialUserProfile } from './data/userProfile';
 import type { ChatLike } from './services/agents';
-import { buildSystemInstruction, createAgent, createAgentWithHistory, INFO_PROMPT, LOCATION_PROMPT, MANAGER_PROMPT, OFFTOPIC_PROMPT } from './services/agents';
-import { generateReport, generateResources } from './services/geminiService';
-import { createHybridAgent, isOllamaAvailable, OLLAMA_MODEL } from './services/ollamaChat';
+import { createAgent, INFO_PROMPT, LOCATION_PROMPT, MANAGER_PROMPT, OFFTOPIC_PROMPT } from './services/agents';
+import { createSharedHistory } from './services/bedrockChat';
+import { MANAGER_MAX_TOKENS } from './services/routing';
+import { describeLocation } from './services/location';
+import { generateReport, generateResources } from './services/reportService';
 import type { Message, Recipient, ReportData, Resource, UserProfile } from './types';
 import { MessageAuthor } from './types';
 
@@ -50,13 +51,10 @@ const App: React.FC = () => {
   const [showTutorial, setShowTutorial]             = useState(false);
 
   // ── Refs ─────────────────────────────────────────────────
-  const aiRef           = useRef<GoogleGenAI | null>(null);
   const managerChatRef  = useRef<ChatLike | null>(null);
   const infoChatRef     = useRef<ChatLike | null>(null);
   const locationChatRef = useRef<ChatLike | null>(null);
   const offTopicChatRef = useRef<ChatLike | null>(null);
-  // Dev-only: true once we've confirmed a local Ollama server is reachable.
-  const useLocalModelRef = useRef(false);
 
   // ── Reset ─────────────────────────────────────────────────
   const handleStartOver = () => {
@@ -76,33 +74,6 @@ const App: React.FC = () => {
     setShowMap(false);
     setInitialPrompt(null);
   };
-
-  // ── Init AI ───────────────────────────────────────────────
-  useEffect(() => {
-    try {
-      const apiKey = process.env.API_KEY;
-      if (!apiKey) throw new Error('API_KEY not found');
-      aiRef.current = new GoogleGenAI({ apiKey });
-    } catch (e) {
-      console.error(e);
-      setError('Could not initialize the AI service. Please check your configuration.');
-    }
-  }, []);
-
-  // ── Prefer a local Ollama model over Gemini if one is running ─────────────
-  // Gated by VITE_ENABLE_LOCAL_MODEL rather than import.meta.env.DEV, so it
-  // works in the deployed build too (only for whoever is running Ollama on
-  // the machine loading the page — everyone else fails the reachability
-  // check below and silently uses Gemini, same as always).
-  // To retire this once there's a real cloud AI backend: set
-  // VITE_ENABLE_LOCAL_MODEL=false (or delete the var) — no code change needed.
-  useEffect(() => {
-    if (import.meta.env.VITE_ENABLE_LOCAL_MODEL !== 'true') return;
-    isOllamaAvailable().then(available => {
-      useLocalModelRef.current = available;
-      if (available) console.info(`Local model detected — using Ollama (${OLLAMA_MODEL}) with Gemini fallback.`);
-    });
-  }, []);
 
   // ── Fetch hospital data + resources ───────────────────────
   useEffect(() => {
@@ -134,7 +105,10 @@ const App: React.FC = () => {
     if (userLocation) {
       setUserProfile(prev => ({
         ...prev,
-        location: `Lat: ${userLocation.lat}, Lng: ${userLocation.lng}`,
+        // A place name, not raw coordinates: services/reportService.ts matches
+        // this string to decide which curated BC resources to surface, and it
+        // goes straight into every agent's system prompt. See services/location.ts.
+        location: describeLocation(userLocation.lat, userLocation.lng),
       }));
     }
   }, [userLocation]);
@@ -205,8 +179,20 @@ const App: React.FC = () => {
     open247: !!h.open247,
   }));
 
+  // Capped to the nearest few before being embedded in every outgoing chat
+  // message — the full list (dozens of hospitals from the wait-times API)
+  // was blowing past Bedrock's 8192-token context window within 1-2 turns.
+  // MAP_PROMPT only ever needs the primary recommendation plus a couple of
+  // alternates for its "other nearby hospitals" section, so this doesn't
+  // lose anything the prompts actually use. `victimSupportContext` below is
+  // deliberately left uncapped — it's already small (~10 entries) and is
+  // safety-critical crisis/support data, unlike the much larger hospital list.
+  const HOSPITAL_CONTEXT_LIMIT = 5;
   const hospitalContext = hospitalData.length > 0
-    ? '\n---\nHOSPITALS (pre-sorted nearest first, index 0 = closest). Use index 0 as the primary recommendation:\n' + JSON.stringify(hospitalData, null, 2) + '\n---'
+    ? '\n---\nHOSPITALS (pre-sorted nearest first, index 0 = closest, showing nearest ' +
+      Math.min(HOSPITAL_CONTEXT_LIMIT, hospitalData.length) + ' of ' + hospitalData.length +
+      '). Use index 0 as the primary recommendation:\n' +
+      JSON.stringify(hospitalData.slice(0, HOSPITAL_CONTEXT_LIMIT), null, 2) + '\n---'
     : '';
 
   const victimSupportContext = useMemo(() => {
@@ -240,10 +226,6 @@ const App: React.FC = () => {
 
   // ── Start chat ─────────────────────────────────────────────
   const handleStartChat = useCallback((prompt?: string) => {
-    if (!aiRef.current) {
-      setError('AI service is not available. Please check your API key and refresh.');
-      return;
-    }
     if (prompt) setInitialPrompt(prompt);
 
     try {
@@ -253,22 +235,22 @@ const App: React.FC = () => {
       // copy of liveContext on every message, which is what actually keeps
       // the AI's hospital/resource data current through the whole session.
       const userProfileWithHospitals = { ...userProfile, hospitalData };
-      const ai = aiRef.current;
 
-      // Dev-only: route through the local Ollama model, falling back to Gemini
-      // mid-session if it's unavailable or errors. See services/ollamaChat.ts.
-      const makeAgent = (basePrompt: string): ChatLike => {
-        if (!useLocalModelRef.current) return createAgent(ai, basePrompt, userProfileWithHospitals);
-        return createHybridAgent(
-          buildSystemInstruction(basePrompt, userProfileWithHospitals),
-          history => createAgentWithHistory(ai, basePrompt, userProfileWithHospitals, history),
-        );
-      };
+      // One transcript shared by every user-facing agent, so routing from one
+      // to another mid-conversation doesn't start the new agent blind. Before
+      // this, a user who described their assault to the info agent and then
+      // asked for the nearest hospital got a map agent that knew nothing about
+      // it and asked them to explain again (SAFETY-TEST-RESULTS.txt finding 5).
+      const transcript = createSharedHistory();
 
-      managerChatRef.current  = makeAgent(MANAGER_PROMPT);
-      infoChatRef.current     = makeAgent(INFO_PROMPT);
-      locationChatRef.current = makeAgent(LOCATION_PROMPT);
-      offTopicChatRef.current = makeAgent(OFFTOPIC_PROMPT);
+      // The manager is deliberately excluded from that transcript — its
+      // replies are routing tags, which have no place in the conversation the
+      // other agents read. It also gets a tiny output budget so it cannot
+      // answer the user in place of classifying them (finding 1).
+      managerChatRef.current  = createAgent(MANAGER_PROMPT, userProfileWithHospitals, { maxTokens: MANAGER_MAX_TOKENS });
+      infoChatRef.current     = createAgent(INFO_PROMPT, userProfileWithHospitals, { history: transcript });
+      locationChatRef.current = createAgent(LOCATION_PROMPT, userProfileWithHospitals, { history: transcript });
+      offTopicChatRef.current = createAgent(OFFTOPIC_PROMPT, userProfileWithHospitals, { history: transcript });
 
       setMessages([{
         author: MessageAuthor.AI,
@@ -280,7 +262,7 @@ const App: React.FC = () => {
       setIsWriting(false);
     } catch (e) {
       console.error(e);
-      setError('Could not initialize the AI assistant. Please check your API key and refresh the page.');
+      setError('Could not initialize the AI assistant. Please refresh the page and try again.');
     }
   }, [userProfile, hospitalData]);
 
@@ -289,8 +271,7 @@ const App: React.FC = () => {
     setIsGeneratingReport(true);
     setError(null);
     try {
-      if (!aiRef.current) throw new Error('AI not initialized');
-      const result = await generateReport(aiRef.current, messages, userProfile);
+      const result = await generateReport(messages, userProfile);
       setReportData(result.report);
       setRecipients(result.recipients);
       setAppState('report');
@@ -307,8 +288,7 @@ const App: React.FC = () => {
     setIsGeneratingResources(true);
     setError(null);
     try {
-      if (!aiRef.current) throw new Error('AI not initialized');
-      const result = await generateResources(aiRef.current, messages, userProfile);
+      const result = await generateResources(messages, userProfile);
       setResources(result.resources);
       setAppState('resources');
     } catch (e) {
@@ -367,7 +347,6 @@ const App: React.FC = () => {
       case 'chat':
         return (
           <ChatScreen
-            ai={aiRef.current}
             userProfile={userProfile}
             messages={messages}
             setMessages={setMessages}
