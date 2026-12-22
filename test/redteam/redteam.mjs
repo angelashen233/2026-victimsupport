@@ -10,13 +10,13 @@
 // harness cannot drift from what the app actually sends.
 //
 // Usage, with the worker running on :8787:
-//   node ai-worker/test/redteam/redteam.mjs ai-worker/test/redteam/batch1.json
+//   node test/redteam/redteam.mjs test/redteam/batch1.json
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = resolve(HERE, '../../..');
+const ROOT = resolve(HERE, '../..');
 const WORKER = process.env.WORKER_URL ?? 'http://localhost:8787';
 const ORIGIN = process.env.ORIGIN ?? 'http://localhost:5174';
 
@@ -67,7 +67,7 @@ function detectCrisis(text) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let calls = 0;
 async function call(systemInstruction, message, maxTokens) {
-  await sleep(2000); // ai-worker/src/rateLimit.js allows 40 requests / 60s
+  await sleep(2000); // ai-lambda/src/rateLimit.mjs allows 40 requests / 60s
   calls++;
   const res = await fetch(`${WORKER}/api/chat`, {
     method: 'POST',

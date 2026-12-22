@@ -1,5 +1,5 @@
-// Ported from ai-worker/src/tokenBudget.js. Keep the two in sync while both
-// deployables exist.
+// Originally ported from the Cloudflare Worker, which has since been removed;
+// this is now the only copy.
 //
 // Amazon Nova Lite's context window. This has to track BedrockModelId in
 // template.yaml -- leaving it too high for the configured model silently

@@ -527,7 +527,7 @@ Gender: ${userProfile.gender}
  * @param basePrompt The base prompt for the agent.
  * @param userProfile The user's profile data.
  * @param options Optional shared transcript and/or output token budget.
- * @returns A ChatLike backed by the ai-worker Bedrock proxy.
+ * @returns A ChatLike backed by the ai-lambda Bedrock proxy.
  */
 export const createAgent = (
   basePrompt: string,

@@ -1,4 +1,4 @@
-// Ported unchanged in behaviour from ai-worker/src/cors.js.
+// Behaviour carried over unchanged from the Cloudflare Worker (since removed).
 //
 // CORS is handled here in code rather than by the Function URL's own Cors
 // configuration, deliberately. The Function URL setting can only add headers;

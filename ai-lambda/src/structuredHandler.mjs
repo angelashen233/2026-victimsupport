@@ -1,8 +1,8 @@
 import { converse } from './bedrock.mjs';
 import { estimateTokens, MAX_CONTEXT_TOKENS } from './tokenBudget.mjs';
 
-// Ported from ai-worker/src/structuredHandler.js. Behaviour unchanged; takes
-// a parsed body and returns { status, body }.
+// Originally ported from the Cloudflare Worker (since removed). Takes a
+// parsed body and returns { status, body }.
 
 const JSON_SYSTEM_PROMPT =
   'You are a precise JSON-generation assistant. Always respond with a single valid JSON object only -- no prose, no markdown code fences, no explanation.';
